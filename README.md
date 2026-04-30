@@ -29,7 +29,7 @@ cd caesar-agent
 pip install -e .
 
 export OPENAI_API_KEY=your_key
-export BRAVE_API_KEY=your_key      # for web search
+export BRAVE_API_KEY=your_key      # for web search (or set EXA_API_KEY for Exa)
 export ANTHROPIC_API_KEY=your_key  # optional, for Claude-based agents
 
 cd caesar

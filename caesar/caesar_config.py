@@ -193,6 +193,22 @@ CAESAR_CONFIG = {
         # When False, DDGS is used automatically if BRAVE_API_KEY not set
         # When True, force the DDGS backend regardless of BRAVE_API_KEY
         "use_ddgs": False,
+        # When True, force the Exa backend; auto-enabled if EXA_API_KEY is set
+        # and BRAVE_API_KEY is not. Requires `pip install exa-py`.
+        "use_exa": False,
+        # Exa search type: auto, neural, fast, instant, deep, deep-lite, deep-reasoning
+        "exa_search_type": "auto",
+        # Optional Exa filters (None = unset). Category accepts: company,
+        # research paper, news, personal site, financial report, people.
+        "exa_category": None,
+        "exa_include_domains": None,
+        "exa_exclude_domains": None,
+        # ISO 8601 date strings, e.g. "2024-01-01T00:00:00.000Z"
+        "exa_start_published_date": None,
+        "exa_end_published_date": None,
+        # Cap text length per Exa result to keep rendered HTML readable.
+        # Set to 0 or None to request full text.
+        "exa_text_max_chars": 1000,
     },
 
     # Default config for LLM outside of agent exploration

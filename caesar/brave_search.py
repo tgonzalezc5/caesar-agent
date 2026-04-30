@@ -54,11 +54,22 @@ class BraveSearch:
         self.config = config
         set_attributes_from_config(self, self.config, CAESAR_CONFIG['BraveSearch'].keys())
 
-        # Pick a backend: explicit config override, or auto-fallback to DDGS
-        # when BRAVE_API_KEY is not in the environment. self.api_key is None
-        # in DDGS mode and is only consulted by the Brave path.
+        # Pick a backend. Priority:
+        #   1. explicit use_exa / use_ddgs flag in config
+        #   2. EXA_API_KEY in env -> Exa
+        #   3. BRAVE_API_KEY in env -> Brave
+        #   4. fall back to DDGS metasearch
+        # Each backend's api key attribute is only consulted by its own path.
         self.api_key = os.getenv("BRAVE_API_KEY")
-        if not self.use_ddgs and not self.api_key:
+        self.exa_api_key = os.getenv("EXA_API_KEY")
+
+        if self.use_exa:
+            self.logger.info("Exa backend forced via use_exa config")
+        elif not self.use_ddgs and not self.api_key and self.exa_api_key:
+            self.use_exa = True
+            self.logger.info(
+                "EXA_API_KEY set and BRAVE_API_KEY missing; using Exa search backend")
+        elif not self.use_ddgs and not self.api_key:
             self.logger.info(
                 "BRAVE_API_KEY not set; falling back to DDGS metasearch backend")
             self.use_ddgs = True
@@ -194,12 +205,113 @@ class BraveSearch:
         return f"file://{html_file}"
 
     def _search_with_retry(self, query: str) -> Dict:
-        """Run the active backend with retry. DDGS path uses simple
+        """Run the active backend with retry. DDGS and Exa paths use simple
         exception-based retry; Brave path keeps the detailed status-code
         handling that knows about 401/429/5xx semantics."""
+        if self.use_exa:
+            return self._search_exa_with_retry(query)
         if self.use_ddgs:
             return self._search_ddgs_with_retry(query)
         return self._search_brave_with_retry(query)
+
+    def _search_exa_with_retry(self, query: str) -> Dict:
+        """Query Exa and reshape the results to match the Brave dict layout
+        so downstream HTML generation works unchanged. Retries any exception
+        with the same backoff config as the other non-Brave backends."""
+        try:
+            from exa_py import Exa
+        except ImportError as e:
+            raise BraveSearchError(
+                "Exa backend requested but the 'exa-py' package is not "
+                "installed. Install it with: pip install exa-py"
+            ) from e
+
+        client = Exa(self.exa_api_key)
+        # Tag requests so Exa can attribute API usage to this integration.
+        client.headers["x-exa-integration"] = "caesar-agent"
+
+        # Build content kwargs. Highlights and text are not mutually exclusive;
+        # we ask for both so _exa_extract_description can cascade gracefully.
+        content_kwargs: Dict = {"highlights": True}
+        if self.exa_text_max_chars and self.exa_text_max_chars > 0:
+            content_kwargs["text"] = {"maxCharacters": self.exa_text_max_chars}
+        else:
+            content_kwargs["text"] = True
+
+        search_kwargs: Dict = {
+            "type": self.exa_search_type,
+            "num_results": min(self.num_results, 100),
+        }
+        if self.exa_category:
+            search_kwargs["category"] = self.exa_category
+        if self.exa_include_domains:
+            search_kwargs["include_domains"] = list(self.exa_include_domains)
+        if self.exa_exclude_domains:
+            search_kwargs["exclude_domains"] = list(self.exa_exclude_domains)
+        if self.exa_start_published_date:
+            search_kwargs["start_published_date"] = self.exa_start_published_date
+        if self.exa_end_published_date:
+            search_kwargs["end_published_date"] = self.exa_end_published_date
+
+        delay = self.retry_delay
+        last_exception = None
+
+        for attempt in range(self.max_retries):
+            try:
+                response = client.search_and_contents(
+                    query, **search_kwargs, **content_kwargs)
+                return {
+                    "web": {"results": [
+                        self._exa_result_to_brave(r) for r in
+                        getattr(response, "results", []) or []
+                    ]},
+                    "query": {"original": query},
+                }
+            except Exception as e:
+                last_exception = e
+                self.logger.error(
+                    f"Exa error: {e}. Retry {attempt + 1}/{self.max_retries} "
+                    f"after {delay}s...")
+                time.sleep(delay)
+                delay *= BACKOFF_MULTIPLIER
+
+        raise BraveSearchError(
+            f"Exa failed after {self.max_retries} retries"
+        ) from last_exception
+
+    @staticmethod
+    def _exa_extract_description(result) -> str:
+        """Cascade through highlights -> summary -> text to populate the
+        description field. Exa returns any combination depending on what was
+        requested and what is available, so we never assume one is present."""
+        highlights = getattr(result, "highlights", None) or []
+        if highlights:
+            return " ... ".join(h for h in highlights if h)
+
+        summary = getattr(result, "summary", None)
+        if summary:
+            return summary
+
+        text = getattr(result, "text", None) or ""
+        if text:
+            # Trim to roughly snippet length to keep the rendered HTML readable.
+            return text[:SUMMARY_LENGTH] + ("..." if len(text) > SUMMARY_LENGTH else "")
+
+        return ""
+
+    @classmethod
+    def _exa_result_to_brave(cls, result) -> Dict:
+        """Convert an exa_py Result object to the Brave-compatible dict shape
+        used downstream. Result is a typed SDK object; we read attributes
+        rather than parsing raw JSON."""
+        page_age = getattr(result, "published_date", None) or ""
+        return {
+            "title": getattr(result, "title", "") or "",
+            "url": getattr(result, "url", "") or "",
+            "description": cls._exa_extract_description(result),
+            "language": "N/A",
+            "page_age": page_age,
+        }
 
     def _search_ddgs_with_retry(self, query: str) -> Dict:
         """Query DDGS (DuckDuckGo metasearch) and reshape the results to

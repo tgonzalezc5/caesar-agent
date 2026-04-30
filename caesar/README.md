@@ -38,7 +38,7 @@ Caesar operates as an "Insight Hunter" rather than a traditional search engine. 
 - **Knowledge graph construction** tracking exploration paths
 - **Vector knowledge base** for semantic insight storage and retrieval (ChromaDB + LlamaIndex)
 - **Multi-provider LLM support** via litellm: OpenAI, Anthropic, Gemini, or any OpenAI-compatible endpoint
-- **Brave Search integration** for web search (auto-fallback to DDGS if `BRAVE_API_KEY` unset)
+- **Pluggable web search**: Brave (default), Exa (`EXA_API_KEY`), or DDGS metasearch fallback
 - **Multi-draft artifact synthesis** with adversarial query refinement, citation tracking, and generative draft merging
 - **Checkpoint/resume** support for long explorations
 - **Configurable role adaptation** based on exploration content
@@ -79,6 +79,10 @@ export GOOGLE_API_KEY="your-google-api-key"
 
 # Optional: Brave web search (falls back to DDGS if unset)
 export BRAVE_API_KEY="your-brave-search-api-key"
+
+# Optional: Exa AI-powered search (auto-selected when set and BRAVE_API_KEY is unset,
+# or force via the `use_exa` config flag)
+export EXA_API_KEY="your-exa-api-key"
 ```
 
 ### Optional: Graph Visualization
@@ -556,6 +560,7 @@ The agent stops gracefully when the limit is approached.
 **Web search not working**
 - `BRAVE_API_KEY` is optional; Caesar auto-falls-back to DDGS (`pip install ddgs`).
 - For Brave: `export BRAVE_API_KEY="your-key"` (key from https://brave.com/search/api/).
+- For Exa: `export EXA_API_KEY="your-key"` (key from https://dashboard.exa.ai/). Auto-selected when `BRAVE_API_KEY` is unset, or force via `BraveSearch: { use_exa: true }`.
 - Force DDGS with `BraveSearch: { use_ddgs: true }` in your config.
 
 **"Rate limit exceeded" / transient 429s**
